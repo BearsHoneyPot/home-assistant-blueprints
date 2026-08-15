@@ -1,0 +1,559 @@
+blueprint:
+  name: Room motion lighting template v2.3 (schedules, quiet hours, scenes, vacation, override, external-priority, manual-off hold, dark-only gate)
+  description: >
+    Reusable room template:
+    - One or more motion/occupancy sensors drive lighting.
+    - Optional day/night scenes (Hue scenes work great).
+    - Optional night-only lights.
+    - Configurable off delay (now a real timer via a `for:` trigger).
+    - Optional weekday/weekend Schedule helpers for turning ON.
+    - Quiet hours: by default do nothing on motion; optionally trigger a dim scene.
+    - Optional vacation mode (disables auto-ON).
+    - Optional manual override (prevents auto-OFF if lights were turned on manually; requires an input_boolean helper).
+    - External priority (Option 1): If lights are already ON but the automation did NOT turn them on (auto_flag is OFF),
+      then the automation will not change scenes/lights and will not auto-off (Hue routines/manual control take priority).
+
+    v2.1 changes:
+    - Motion trigger split into a rising edge (to: "on") and a timed clear (to: "off", for: off_delay).
+      Auto-OFF is now driven by a real timer instead of relying on incidental re-triggers.
+    - ON logic runs only on the motion rising edge; OFF logic runs only on the timed clear.
+      Light/scene state changes no longer turn lights on or off; they only clear the auto_flag
+      when everything is already off.
+
+    v2.2 changes:
+    - Optional manual-off hold (manual_off_suppress helper): turning the lights off by hand while
+      you are still in the room keeps them off until the room actually clears, instead of a fresh
+      motion detection turning them back on.
+
+    v2.3 changes:
+    - Optional dark-only gate (require_dark): motion only turns lights ON when it's dark outside.
+      Darkness is read from an optional illuminance sensor if provided, otherwise from the sun
+      being below the horizon. Auto-OFF is unaffected.
+
+  domain: automation
+
+  input:
+    motion_sensors:
+      name: Motion / occupancy sensors (one or more)
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+
+    main_lights:
+      name: Main lights to control
+      selector:
+        entity:
+          domain: light
+          multiple: true
+
+    day_scene:
+      name: Day scene (optional)
+      description: If set, used when sun is above horizon.
+      default: ""
+      selector:
+        entity:
+          domain: scene
+
+    night_scene:
+      name: Night scene (optional)
+      description: If set, used when sun is below horizon.
+      default: ""
+      selector:
+        entity:
+          domain: scene
+
+    night_lights:
+      name: Night lights (optional, multiple)
+      description: Lights that should only turn on at night (in addition to the chosen scene / main lights behavior).
+      default: []
+      selector:
+        entity:
+          domain: light
+          multiple: true
+
+    enable_night_lights:
+      name: Enable night lights behavior
+      default: true
+      selector:
+        boolean:
+
+    off_delay_minutes:
+      name: Off delay (minutes)
+      default: 3
+      selector:
+        number:
+          min: 0
+          max: 120
+          step: 1
+          mode: slider
+
+    # ---------------- SCHEDULE GATING (weekday/weekend) ----------------
+    enable_schedule_gating:
+      name: Use weekday/weekend Schedule helpers for turning ON
+      description: >
+        If enabled, motion will only turn lights on when today's schedule is active.
+        If a schedule entity is left blank, it is treated as "always allowed".
+      default: true
+      selector:
+        boolean:
+
+    weekday_schedule:
+      name: Weekday schedule helper (Mon-Fri)
+      default: ""
+      selector:
+        entity:
+          domain: schedule
+
+    weekend_schedule:
+      name: Weekend schedule helper (Sat-Sun)
+      default: ""
+      selector:
+        entity:
+          domain: schedule
+
+    # ---------------- QUIET HOURS ----------------
+    enable_quiet_hours:
+      name: Enable quiet hours
+      description: During quiet hours, motion will do nothing by default.
+      default: false
+      selector:
+        boolean:
+
+    quiet_start:
+      name: Quiet hours start time
+      default: "22:00:00"
+      selector:
+        time:
+
+    quiet_end:
+      name: Quiet hours end time
+      default: "07:00:00"
+      selector:
+        time:
+
+    enable_quiet_scene:
+      name: During quiet hours, trigger a dim scene instead of doing nothing
+      default: false
+      selector:
+        boolean:
+
+    quiet_scene:
+      name: Quiet hours scene (optional)
+      description: Used only if "enable_quiet_scene" is ON. If blank, quiet hours will still do nothing.
+      default: ""
+      selector:
+        entity:
+          domain: scene
+
+    # ---------------- VACATION + MANUAL OVERRIDE ----------------
+    vacation_mode:
+      name: Vacation mode helper (optional)
+      description: >
+        If set and ON, motion will NOT turn lights on. Auto-OFF still works.
+        Create an input_boolean helper (e.g., input_boolean.vacation_mode).
+      default: ""
+      selector:
+        entity:
+          domain: input_boolean
+
+    enable_manual_override:
+      name: Enable manual override / external priority (recommended)
+      description: >
+        When enabled with an auto_flag helper, the automation can tell whether it turned the lights on.
+        This also enables "external priority": if Hue routines/manual control have lights on, this automation won't override.
+      default: false
+      selector:
+        boolean:
+
+    auto_flag:
+      name: Auto flag helper (input_boolean)
+      description: >
+        Required if manual override / external priority is enabled. This helper is set ON when the automation turns lights/scenes on,
+        and set OFF when the automation turns lights off (or when all controlled lights are off).
+        Create an input_boolean helper (e.g., input_boolean.office_lights_auto).
+      default: ""
+      selector:
+        entity:
+          domain: input_boolean
+
+    manual_off_suppress:
+      name: Manual-off suppression helper (optional, input_boolean)
+      description: >
+        If set, turning the lights off by hand while you are still in the room will keep them off
+        until the room actually clears (all sensors clear for the off delay). Requires a dedicated
+        input_boolean helper (e.g., input_boolean.office_manual_off). Leave blank to disable.
+      default: ""
+      selector:
+        entity:
+          domain: input_boolean
+
+    # ---------------- DARK-ONLY GATE ----------------
+    require_dark:
+      name: Only turn lights on when it's dark outside
+      description: >
+        If enabled, motion will only turn lights ON when it's dark. "Dark" is measured by the
+        optional illuminance sensor below if set; otherwise it falls back to the sun being below
+        the horizon. Auto-OFF is unaffected.
+      default: false
+      selector:
+        boolean:
+
+    dark_illuminance_sensor:
+      name: Illuminance sensor for darkness (optional)
+      description: >
+        Optional lux sensor used to decide "dark". If blank, sun below horizon is used instead.
+      default: ""
+      selector:
+        entity:
+          domain: sensor
+          device_class: illuminance
+
+    dark_lux_threshold:
+      name: Darkness threshold (lux)
+      description: >
+        Used only if an illuminance sensor is set. Below this many lux is considered "dark".
+      default: 10
+      selector:
+        number:
+          min: 0
+          max: 1000
+          step: 1
+          mode: slider
+
+mode: restart
+
+trigger:
+  # Motion detected (rising edge only) -> ON path
+  - platform: state
+    entity_id: !input motion_sensors
+    to: "on"
+    id: motion_on
+
+  # Motion cleared and stayed clear for the off delay -> OFF path (real timer)
+  - platform: state
+    entity_id: !input motion_sensors
+    to: "off"
+    for:
+      minutes: !input off_delay_minutes
+    id: motion_cleared
+
+  # If any controlled light changes (e.g., Hue routine / manual), we may clear the auto flag.
+  # These NO LONGER drive on/off decisions.
+  - platform: state
+    entity_id: !input main_lights
+    id: lights
+  - platform: state
+    entity_id: !input night_lights
+    id: lights
+
+action:
+  - variables:
+      sensors: !input motion_sensors
+      mains: !input main_lights
+      nights: !input night_lights
+
+      day_scene: !input day_scene
+      night_scene: !input night_scene
+
+      enable_nights: !input enable_night_lights
+      delay_min: !input off_delay_minutes
+
+      require_dark: !input require_dark
+      lux_sensor: !input dark_illuminance_sensor
+      lux_threshold: !input dark_lux_threshold
+
+      enable_sched: !input enable_schedule_gating
+      weekday_sched: !input weekday_schedule
+      weekend_sched: !input weekend_schedule
+
+      enable_quiet: !input enable_quiet_hours
+      quiet_start: !input quiet_start
+      quiet_end: !input quiet_end
+      enable_quiet_scene: !input enable_quiet_scene
+      quiet_scene: !input quiet_scene
+
+      vacation: !input vacation_mode
+      enable_override: !input enable_manual_override
+      auto_flag: !input auto_flag
+      suppress_flag: !input manual_off_suppress
+
+      # Combine all controlled lights into one list (main + optional night)
+      all_lights: >-
+        {% set m = mains if mains is iterable else [mains] %}
+        {% set n = nights if nights is iterable else [] %}
+        {{ m + n }}
+
+      # Any sensor currently detecting motion?
+      any_motion: >-
+        {{ expand(sensors) | selectattr('state','eq','on') | list | count > 0 }}
+
+      # Night based on sun entity
+      is_night: >-
+        {{ is_state('sun.sun', 'below_horizon') }}
+
+      # Dark outside? Uses an illuminance sensor if provided, else falls back to sun below horizon.
+      is_dark: >-
+        {% if lux_sensor is string and lux_sensor|length > 0
+              and states(lux_sensor) not in ['unknown','unavailable','none'] %}
+          {{ states(lux_sensor)|float(999999) < (lux_threshold|float(10)) }}
+        {% else %}
+          {{ is_night }}
+        {% endif %}
+
+      # OK to turn on with respect to the darkness gate (always OK if the gate is disabled)
+      dark_ok: >-
+        {{ (not require_dark) or is_dark }}
+
+      # Weekend?
+      is_weekend: >-
+        {{ now().weekday() in [5, 6] }}
+
+      # Is the appropriate schedule active? (blank schedule => allow)
+      schedule_ok: >-
+        {% if not enable_sched %}
+          true
+        {% else %}
+          {% if is_weekend %}
+            {% if weekend_sched is string and weekend_sched|length > 0 %}
+              {{ is_state(weekend_sched, 'on') }}
+            {% else %}
+              true
+            {% endif %}
+          {% else %}
+            {% if weekday_sched is string and weekday_sched|length > 0 %}
+              {{ is_state(weekday_sched, 'on') }}
+            {% else %}
+              true
+            {% endif %}
+          {% endif %}
+        {% endif %}
+
+      # Quiet hours window (handles crossing midnight)
+      in_quiet_hours: >-
+        {% if not enable_quiet %}
+          false
+        {% else %}
+          {% set s = today_at(quiet_start) %}
+          {% set e = today_at(quiet_end) %}
+          {% if e <= s %}
+            {{ now() >= s or now() <= e }}
+          {% else %}
+            {{ now() >= s and now() <= e }}
+          {% endif %}
+        {% endif %}
+
+      # Vacation active?
+      vacation_active: >-
+        {{ (vacation is string and vacation|length > 0 and is_state(vacation,'on')) }}
+
+      # Current state of auto flag (treat missing helper as off)
+      auto_is_on: >-
+        {{ (auto_flag is string and auto_flag|length > 0 and is_state(auto_flag,'on')) }}
+
+      # Manual-off suppression helper wired up?
+      suppress_enabled: >-
+        {{ suppress_flag is string and suppress_flag|length > 0 }}
+
+      # Is manual-off suppression currently active?
+      suppress_is_on: >-
+        {{ suppress_enabled and is_state(suppress_flag,'on') }}
+
+      any_light_on: >-
+        {{ expand(all_lights) | selectattr('state','eq','on') | list | count > 0 }}
+
+      all_lights_off: >-
+        {{ expand(all_lights) | selectattr('state','eq','off') | list | count == (expand(all_lights) | list | count) }}
+
+      # "Externally controlled" = lights are on, but our auto flag is OFF (Hue routine/manual turned them on)
+      external_control_active: >-
+        {{ enable_override and (auto_flag|length > 0) and any_light_on and (not auto_is_on) }}
+
+  # If all controlled lights are off (maybe manually), clear auto flag so override/external-priority works next time.
+  # This runs on ANY trigger, including a manual light-off event.
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >
+              {{ enable_override and (auto_flag|length > 0) and all_lights_off }}
+        sequence:
+          - service: input_boolean.turn_off
+            target:
+              entity_id: "{{ auto_flag }}"
+
+  # Manual-off suppression: if the lights were turned off by a light event (by hand / Hue)
+  # while a sensor still sees motion, remember it. Only fires on a 'lights' trigger, so
+  # walking into a dark room (a 'motion_on' trigger) never sets this.
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >
+              {{ suppress_enabled and trigger.id == 'lights' and all_lights_off and any_motion }}
+        sequence:
+          - service: input_boolean.turn_on
+            target:
+              entity_id: "{{ suppress_flag }}"
+
+  - choose:
+      # ---------------- MOTION ON PATH (rising edge only) ----------------
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.id == 'motion_on' }}"
+          - condition: template
+            value_template: "{{ not suppress_is_on }}"
+          - condition: template
+            value_template: "{{ not vacation_active }}"
+          - condition: template
+            value_template: "{{ schedule_ok }}"
+          - condition: template
+            value_template: "{{ dark_ok }}"
+        sequence:
+          # External priority: if lights are already on and not ours, do nothing (don't override Hue routines/manual control)
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ external_control_active }}"
+                sequence: []
+              - conditions:
+                  - condition: template
+                    value_template: "{{ true }}"
+                sequence:
+                  # Quiet hours behavior
+                  - choose:
+                      # If in quiet hours and quiet scene enabled+set: turn on quiet scene
+                      - conditions:
+                          - condition: template
+                            value_template: >
+                              {{ in_quiet_hours and enable_quiet_scene
+                                 and (quiet_scene is string) and (quiet_scene|length > 0) }}
+                        sequence:
+                          - service: scene.turn_on
+                            target:
+                              entity_id: "{{ quiet_scene }}"
+
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: >
+                                      {{ enable_override and (auto_flag is string and auto_flag|length > 0) }}
+                                sequence:
+                                  - service: input_boolean.turn_on
+                                    target:
+                                      entity_id: "{{ auto_flag }}"
+
+                      # If in quiet hours and no quiet scene: do nothing
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ in_quiet_hours }}"
+                        sequence: []
+
+                      # Normal (non-quiet) behavior
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ true }}"
+                        sequence:
+                          # Prefer scenes if configured; otherwise fall back to turning on main lights (uses last settings)
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: >
+                                      {{ is_night and (night_scene is string) and (night_scene|length > 0) }}
+                                sequence:
+                                  - service: scene.turn_on
+                                    target:
+                                      entity_id: "{{ night_scene }}"
+
+                              - conditions:
+                                  - condition: template
+                                    value_template: >
+                                      {{ (not is_night) and (day_scene is string) and (day_scene|length > 0) }}
+                                sequence:
+                                  - service: scene.turn_on
+                                    target:
+                                      entity_id: "{{ day_scene }}"
+
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ true }}"
+                                sequence:
+                                  - service: light.turn_on
+                                    target:
+                                      entity_id: !input main_lights
+
+                          # Optional: also turn on night-lights when it's night (uses last settings)
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: >
+                                      {{ enable_nights and is_night and (nights is iterable) and (nights|count > 0) }}
+                                sequence:
+                                  - service: light.turn_on
+                                    target:
+                                      entity_id: !input night_lights
+
+                          # Mark "auto" only if manual override/external priority is enabled and helper is provided
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: >
+                                      {{ enable_override and (auto_flag is string and auto_flag|length > 0) }}
+                                sequence:
+                                  - service: input_boolean.turn_on
+                                    target:
+                                      entity_id: "{{ auto_flag }}"
+
+      # ---------------- OFF PATH (timed clear only) ----------------
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.id == 'motion_cleared' }}"
+          - condition: template
+            value_template: "{{ not any_motion }}"
+        sequence:
+          # Room actually cleared -> lift any manual-off suppression so the next entry works normally
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ suppress_enabled }}"
+                sequence:
+                  - service: input_boolean.turn_off
+                    target:
+                      entity_id: "{{ suppress_flag }}"
+
+          - choose:
+              # External priority: if Hue/manual has lights on (and they aren't ours), do nothing (don't kill wake-up routines)
+              - conditions:
+                  - condition: template
+                    value_template: "{{ external_control_active }}"
+                sequence: []
+
+              # Otherwise, normal off logic (respect manual override)
+              - conditions:
+                  - condition: template
+                    value_template: "{{ true }}"
+                sequence:
+                  - choose:
+                      # If override enabled AND auto_flag is OFF AND lights are on, do nothing (manual-on = don't auto-off)
+                      - conditions:
+                          - condition: template
+                            value_template: >
+                              {{ enable_override and (auto_flag|length > 0) and (not auto_is_on) and any_light_on }}
+                        sequence: []
+
+                      # Otherwise, turn everything off
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ true }}"
+                        sequence:
+                          - service: light.turn_off
+                            target:
+                              entity_id: "{{ all_lights }}"
+
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: >
+                                      {{ enable_override and (auto_flag|length > 0) }}
+                                sequence:
+                                  - service: input_boolean.turn_off
+                                    target:
+                                      entity_id: "{{ auto_flag }}"
